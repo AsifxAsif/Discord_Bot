@@ -314,6 +314,40 @@ function attachActivityServer(server) {
 				});
 			}
 		}
+		// --- Create event reminder (admin only) ---
+		if (url.pathname === '/api/event/create' && req.method === 'POST') {
+			try {
+				const raw = await readBody(req);
+				const p = JSON.parse(raw || '{}');
+				if (typeof p.accessToken !== 'string' || typeof p.guildId !== 'string' || typeof p.name !== 'string' || typeof p.time !== 'string' || typeof p.offsets !== 'string' || typeof p.channelId !== 'string') {
+					throw new Error('Missing params.');
+				}
+				const user = await getDiscordUser(p.accessToken);
+				if (!(await isGuildAdmin(user.id, p.guildId))) throw new Error('Admin only.');
+				if (!/^\d{2}:\d{2}$/.test(p.time)) throw new Error('Time must be HH:MM UTC.');
+				const offsets = p.offsets.split(',').map((s) => parseInt(s.trim(), 10)).filter((n) => Number.isInteger(n) && n > 0);
+				if (!offsets.length) throw new Error('At least one valid offset is required.');
+				const reminders = require('./lib/reminders');
+				// Adjust the call to match your lib/reminders API.
+				const created = reminders.createReminder ? reminders.createReminder({
+					guildId: p.guildId,
+					channelId: p.channelId,
+					name: p.name,
+					time: p.time,
+					offsets,
+					createdBy: user.id,
+				}) : null;
+				return json(res, 200, {
+					ok: true,
+					reminder: created
+				});
+			} catch (e) {
+				return json(res, 400, {
+					ok: false,
+					error: e.message
+				});
+			}
+		}
 		// --- Static / SPA fallback ---
 		if (req.method === 'GET') return serveStatic(req, res);
 		res.writeHead(404);
