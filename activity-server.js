@@ -151,7 +151,8 @@ function attachActivityServer(server) {
 					t: Date.now()
 				}));
 			} catch {
-				/* ignore malformed */ }
+				/* ignore malformed */
+			}
 		});
 	});
 	const heartbeat = setInterval(() => {

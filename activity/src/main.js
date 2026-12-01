@@ -10,13 +10,12 @@ const state = {
 	loading: true,
 	error: null,
 };
-/* ---------- Discord SDK ---------- */
 let sdk = null;
 let accessToken = null;
 async function initDiscord() {
 	const clientId = import.meta.env.VITE_CLIENT_ID;
 	if (!clientId) {
-		state.error = 'VITE_CLIENT_ID is not set. The Activity cannot authenticate.';
+		state.error = 'VITE_CLIENT_ID is not set.';
 		state.loading = false;
 		render();
 		return;
@@ -50,15 +49,12 @@ async function initDiscord() {
 		});
 		state.user = auth.user || null;
 	} catch (e) {
-		// Non-fatal: the Arcade still works for browsing; Event Desk stays hidden.
 		console.warn('Discord auth unavailable:', e.message);
 	}
 }
 async function checkAdmin() {
-	if (!accessToken || !sdk) return false;
+	if (!accessToken || !sdk || !sdk.guildId) return false;
 	try {
-		const guildId = sdk.guildId;
-		if (!guildId) return false;
 		const res = await fetch('/api/event/verify', {
 			method: 'POST',
 			headers: {
@@ -66,7 +62,7 @@ async function checkAdmin() {
 			},
 			body: JSON.stringify({
 				accessToken,
-				guildId
+				guildId: sdk.guildId
 			}),
 		});
 		const data = await res.json();
@@ -75,7 +71,6 @@ async function checkAdmin() {
 		return false;
 	}
 }
-/* ---------- Data ---------- */
 async function loadGames() {
 	try {
 		const res = await fetch('/api/games');
@@ -85,7 +80,7 @@ async function loadGames() {
 		state.error = 'Could not load the game catalog.';
 	}
 }
-/* ---------- Rendering ---------- */
+
 function el(tag, attrs = {}, ...children) {
 	const node = document.createElement(tag);
 	for (const [k, v] of Object.entries(attrs)) {
@@ -105,9 +100,18 @@ function gameCard(game) {
 		if (game.type === 'hosted') {
 			window.location.href = game.path;
 		} else {
-			await sdk.commands.openExternalLink({
-				url: game.url
-			});
+			// ✅ Correct approach: use SDK to open external link
+			if (!sdk) {
+				alert('Discord SDK not ready. Please relaunch the Activity.');
+				return;
+			}
+			try {
+				await sdk.commands.openExternalLink({
+					url: game.url
+				});
+			} catch (e) {
+				alert('Could not open link: ' + e.message);
+			}
 		}
 	};
 	return el('button', {
@@ -133,7 +137,6 @@ function gameCard(game) {
 
 function render() {
 	app.innerHTML = '';
-	// Header
 	const header = el('header', {
 		class: 'header'
 	}, el('div', {
@@ -147,10 +150,9 @@ function render() {
 	}, state.isAdmin ? el('button', {
 		class: 'btn btn-ghost',
 		onclick: openEventDesk,
-		type: 'button',
+		type: 'button'
 	}, '🗓️ Event Desk') : null));
 	app.appendChild(header);
-	// Main
 	const main = el('main', {
 		class: 'main'
 	});
@@ -177,17 +179,15 @@ function render() {
 		main.appendChild(grid);
 	}
 	app.appendChild(main);
-	// Footer
 	app.appendChild(el('footer', {
 		class: 'footer'
 	}, el('span', {}, 'Kingshot Arcade'), el('span', {
 		class: 'dot'
 	}, '•'), el('span', {}, 'External games open in your browser')));
 }
-/* ---------- Event Desk (admin-only) ---------- */
+
 function openEventDesk() {
 	if (!state.isAdmin) return;
-	// Full-page section swap, still inside the same Activity shell.
 	app.innerHTML = '';
 	const header = el('header', {
 		class: 'header'
@@ -225,7 +225,6 @@ function backToArcade() {
 	state.loading = false;
 	render();
 }
-/* ---------- Boot ---------- */
 (async function boot() {
 	render();
 	await initDiscord();
