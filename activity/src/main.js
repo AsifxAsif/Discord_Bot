@@ -13,6 +13,7 @@ const state = {
 	error: null,
 	presets: [],
 	channels: [],
+	roles: [],
 	reminders: [],
 	editingId: null,
 	busy: false,
@@ -20,7 +21,7 @@ const state = {
 let sdk = null;
 let accessToken = null;
 let countdownTimer = null;
-/* ---------- Toast (replaces alert, which the sandbox blocks) ---------- */
+
 function toast(message, kind = 'info') {
 	let host = document.getElementById('toast-host');
 	if (!host) {
@@ -39,7 +40,6 @@ function toast(message, kind = 'info') {
 		setTimeout(() => node.remove(), 250);
 	}, 4000);
 }
-/* ---------- Discord SDK ---------- */
 async function initDiscord() {
 	const clientId = import.meta.env.VITE_CLIENT_ID;
 	if (!clientId) {
@@ -115,19 +115,23 @@ async function loadGames() {
 async function loadEventDeskData() {
 	if (!state.isAdmin) return;
 	try {
-		const [presets, channels, reminders] = await Promise.all([
+		const [presets, channels, roles, reminders] = await Promise.all([
 			api('/api/event/presets'),
 			api('/api/guild/channels'),
+			api('/api/guild/roles').catch(() => ({
+				roles: []
+			})),
 			api('/api/event/list'),
 		]);
 		state.presets = presets.presets || [];
 		state.channels = channels.channels || [];
+		state.roles = roles.roles || [];
 		state.reminders = reminders.reminders || [];
 	} catch (e) {
 		toast(e.message, 'error');
 	}
 }
-/* ---------- DOM helper ---------- */
+
 function el(tag, attrs = {}, ...children) {
 	const node = document.createElement(tag);
 	for (const [k, v] of Object.entries(attrs)) {
@@ -144,7 +148,7 @@ function el(tag, attrs = {}, ...children) {
 	}
 	return node;
 }
-/* ---------- Countdown ---------- */
+
 function fmtCountdown(ms) {
 	if (ms <= 0) return 'now';
 	const s = Math.floor(ms / 1000);
@@ -179,7 +183,7 @@ function stopCountdownTicker() {
 		countdownTimer = null;
 	}
 }
-/* ---------- Arcade ---------- */
+
 function gameCard(game) {
 	const action = async () => {
 		if (game.type === 'hosted') {
@@ -244,7 +248,7 @@ function renderArcade() {
 	}
 	return main;
 }
-/* ---------- Event Desk ---------- */
+
 function field(label, input) {
 	return el('label', {
 		class: 'field'
@@ -268,6 +272,26 @@ function reminderForm() {
 		value: c.id,
 		selected: editing?.channelId === c.id
 	}, '#' + c.name)));
+	// Mention selector
+	const mentionOptions = [{
+		value: '@everyone',
+		label: '@everyone'
+	}, {
+		value: '@here',
+		label: '@here'
+	}, {
+		value: '',
+		label: 'No mention'
+	}, ...state.roles.map((r) => ({
+		value: r.id,
+		label: '@' + r.name
+	})), ];
+	const mentionSel = el('select', {
+		id: 'ev-mention'
+	}, ...mentionOptions.map((m) => el('option', {
+		value: m.value,
+		selected: (editing?.mention || '@everyone') === m.value,
+	}, m.label)));
 	const timeDefault = editing ? `${String(editing.hour).padStart(2, '0')}:${String(editing.minute).padStart(2, '0')}` : '20:00';
 	const timeInput = el('input', {
 		type: 'text',
@@ -281,6 +305,12 @@ function reminderForm() {
 		id: 'ev-offsets',
 		placeholder: '60,10',
 		value: offsetsDefault
+	});
+	const startDateInput = el('input', {
+		type: 'text',
+		id: 'ev-startdate',
+		placeholder: 'YYYY-MM-DD (optional)',
+		value: editing?.startDate || '',
 	});
 	const noteInput = el('textarea', {
 		id: 'ev-note',
@@ -347,7 +377,7 @@ function reminderForm() {
 	const submitLabel = isEdit ? 'Save changes' : 'Create reminder';
 	const form = el('div', {
 		class: 'panel form-panel'
-	}, el('h2', {}, isEdit ? 'Edit reminder' : 'New reminder'), field('Event', nameSel), field('Channel (reminder posts here)', channelSel), field('Schedule type', typeSel), extraHost, field('Time (UTC, HH:MM)', timeInput), field('Offsets in minutes (comma-separated)', offsetsInput), field('Emoji', emojiInput), field('Description / note', noteInput), el('div', {
+	}, el('h2', {}, isEdit ? 'Edit reminder' : 'New reminder'), field('Event', nameSel), field('Channel (reminder posts here)', channelSel), field('Mention', mentionSel), field('Schedule type', typeSel), extraHost, field('Time (UTC, HH:MM)', timeInput), field('Offsets in minutes (comma-separated)', offsetsInput), field('Start date (optional, YYYY-MM-DD)', startDateInput), field('Emoji', emojiInput), field('Description / note', noteInput), el('div', {
 		class: 'panel-actions'
 	}, el('button', {
 		class: 'btn btn-primary',
@@ -355,9 +385,11 @@ function reminderForm() {
 		onclick: () => submitReminder({
 			nameSel,
 			channelSel,
+			mentionSel,
 			typeSel,
 			timeInput,
 			offsetsInput,
+			startDateInput,
 			noteInput,
 			emojiInput
 		}),
@@ -379,14 +411,17 @@ async function submitReminder(refs) {
 	const payload = {
 		name: refs.nameSel.value,
 		channelId: refs.channelSel.value,
+		mention: refs.mentionSel.value,
 		type: refs.typeSel.value,
 		time: refs.timeInput.value.trim(),
 		offsets: refs.offsetsInput.value.trim(),
+		startDate: refs.startDateInput.value.trim(),
 		note: refs.noteInput.value.trim(),
 		emoji: refs.emojiInput.value.trim() || '📅',
 	};
 	if (!payload.channelId) return toast('Choose a channel.', 'warn');
 	if (!/^\d{2}:\d{2}$/.test(payload.time)) return toast('Time must be HH:MM (UTC).', 'warn');
+	if (payload.startDate && !/^\d{4}-\d{2}-\d{2}$/.test(payload.startDate)) return toast('Start date must be YYYY-MM-DD.', 'warn');
 	const t = payload.type;
 	if (t === 'once') payload.date = document.getElementById('ev-date')?.value.trim();
 	if (t === 'every_x_days') payload.intervalDays = parseInt(document.getElementById('ev-interval')?.value, 10);
@@ -422,7 +457,7 @@ function reminderRow(r) {
 		class: 'countdown',
 		'data-countdown': r.nextFireAt || '',
 	}, r.nextFireAt ? fmtCountdown(new Date(r.nextFireAt).getTime() - Date.now()) : '—');
-	return el('tr', {}, el('td', {}, r.name), el('td', {}, '#' + channelName), el('td', {}, `${String(r.hour).padStart(2, '0')}:${String(r.minute).padStart(2, '0')} UTC`), el('td', {}, r.type), el('td', {}, (r.offsets || []).join(', ') + 'm'), el('td', {}, countdown), el('td', {}, r.enabled ? el('span', {
+	return el('tr', {}, el('td', {}, r.name), el('td', {}, '#' + channelName), el('td', {}, `${String(r.hour).padStart(2, '0')}:${String(r.minute).padStart(2, '0')} UTC`), el('td', {}, r.type), el('td', {}, (r.offsets || []).join(', ') + 'm'), el('td', {}, r.startDate || '—'), el('td', {}, countdown), el('td', {}, r.enabled ? el('span', {
 		class: 'badge badge-on'
 	}, 'On') : el('span', {
 		class: 'badge badge-off'
@@ -433,6 +468,10 @@ function reminderRow(r) {
 		type: 'button',
 		onclick: () => startEdit(r.id)
 	}, 'Edit'), el('button', {
+		class: 'btn btn-sm',
+		type: 'button',
+		onclick: () => testReminder(r)
+	}, 'Test'), el('button', {
 		class: 'btn btn-sm',
 		type: 'button',
 		onclick: () => toggleReminder(r)
@@ -450,6 +489,16 @@ function startEdit(id) {
 		behavior: 'smooth',
 		block: 'start'
 	});
+}
+async function testReminder(r) {
+	try {
+		await api('/api/event/test', {
+			id: r.id
+		});
+		toast('Test reminder sent (auto-deletes in 30s).', 'ok');
+	} catch (e) {
+		toast(e.message, 'error');
+	}
 }
 async function toggleReminder(r) {
 	try {
@@ -484,8 +533,8 @@ function renderEventDesk() {
 	main.appendChild(reminderForm());
 	const table = el('table', {
 		class: 'reminder-table'
-	}, el('thead', {}, el('tr', {}, el('th', {}, 'Event'), el('th', {}, 'Channel'), el('th', {}, 'Time'), el('th', {}, 'Type'), el('th', {}, 'Offsets'), el('th', {}, 'Next reminder'), el('th', {}, 'Status'), el('th', {}, 'Actions'))), el('tbody', {}, ...(state.reminders.length ? state.reminders.map(reminderRow) : [el('tr', {}, el('td', {
-		colspan: '8',
+	}, el('thead', {}, el('tr', {}, el('th', {}, 'Event'), el('th', {}, 'Channel'), el('th', {}, 'Time'), el('th', {}, 'Type'), el('th', {}, 'Offsets'), el('th', {}, 'Start'), el('th', {}, 'Next reminder'), el('th', {}, 'Status'), el('th', {}, 'Actions'))), el('tbody', {}, ...(state.reminders.length ? state.reminders.map(reminderRow) : [el('tr', {}, el('td', {
+		colspan: '9',
 		class: 'muted'
 	}, 'No reminders yet.'))])));
 	main.appendChild(el('div', {
@@ -493,7 +542,7 @@ function renderEventDesk() {
 	}, el('h2', {}, 'Existing reminders'), table));
 	return main;
 }
-/* ---------- Root render ---------- */
+
 function render() {
 	app.innerHTML = '';
 	const header = el('header', {
@@ -544,7 +593,6 @@ function backToArcade() {
 	} catch {}
 	render();
 }
-/* ---------- Boot ---------- */
 (async function boot() {
 	const params = new URLSearchParams(location.search);
 	const wanted = params.get('view') || (() => {

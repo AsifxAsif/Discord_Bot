@@ -290,3 +290,4 @@ if (!process.env.DISCORDTOKEN) {
 	process.exit(1);
 }
 client.login(process.env.DISCORDTOKEN);
+require('./lib/discordclient').setClient(client);
