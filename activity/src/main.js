@@ -101,13 +101,13 @@ function el(tag, attrs = {}, ...children) {
 }
 
 function gameCard(game) {
-	const action = () => {
+	const action = async () => {
 		if (game.type === 'hosted') {
-			// Open inside the Activity via a full-page route.
 			window.location.href = game.path;
 		} else {
-			// External: open in a new browser tab (leaves Discord — expected).
-			window.open(game.url, '_blank', 'noopener,noreferrer');
+			await sdk.commands.openExternalLink({
+				url: game.url
+			});
 		}
 	};
 	return el('button', {

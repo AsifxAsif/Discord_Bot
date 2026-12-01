@@ -64,10 +64,15 @@ module.exports.handleEventUI = async function handleEventUI(interaction) {
 					ephemeral: true,
 				});
 				return true;
-			case 'event:create':
-				// Example: show a modal
-				// await interaction.showModal(...)
+			case 'event:create': {
+				const modal = new ModalBuilder().setCustomId('event:create_modal').setTitle('Create Event Reminder');
+				// ... add input components ...
+				await interaction.showModal(modal);
 				return true;
+			}
+			// Example: show a modal
+			// await interaction.showModal(...)
+			return true;
 			default:
 				return false;
 		}
