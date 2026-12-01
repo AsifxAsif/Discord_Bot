@@ -1,75 +1,93 @@
-/**
- * /event — opens Kingshot Arcade Activity (Event Desk lives inside the graphical UI)
- * Same launch method as /games.
- */
 const {
 	SlashCommandBuilder,
+	EmbedBuilder,
+	ActionRowBuilder,
+	ButtonBuilder,
+	ButtonStyle,
 	PermissionFlagsBits,
 } = require('discord.js');
-const { isAdmin } = require('../lib/admin');
-const { errorEmbed } = require('../lib/ui');
+const {
+	errorEmbed
+} = require('../lib/ui');
 
-function canManage(interaction) {
-	if (isAdmin(interaction)) return true;
-	return interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) || false;
+function isAdmin(interaction) {
+	if (!interaction.inGuild()) return false;
+	const uid = interaction.user.id;
+	if (process.env.OWNER_USER_ID && uid === process.env.OWNER_USER_ID) return true;
+	if (process.env.ERRORADMINUSERID && uid === process.env.ERRORADMINUSERID) return true;
+	return (interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) || interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild));
 }
-
-/**
- * Discord interaction callback type 12 = LAUNCH_ACTIVITY
- * Opens the embedded Kingshot Arcade app for this server.
- */
-async function launchActivity(interaction) {
-	const response = await fetch(
-		`https://discord.com/api/v10/interactions/${interaction.id}/${interaction.token}/callback`,
-		{
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ type: 12 }),
-		}
-	);
-	if (!response.ok) {
-		const detail = await response.text().catch(() => '');
-		console.error('[event] Activity launch failed:', response.status, detail);
-		throw new Error(
-			'Discord could not launch Kingshot Arcade. Enable Activities for this app, or open it from the App Launcher.'
-		);
-	}
-}
-
 module.exports = {
-	data: new SlashCommandBuilder()
-		.setName('event')
-		.setDescription('Open Kingshot Arcade Event Desk (graphical UI)')
-		.setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-
+	data: new SlashCommandBuilder().setName('eventdesk').setDescription('Open the Kingshot Event Desk (admins only)').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 	async execute(interaction) {
-		if (!canManage(interaction)) {
+		if (!isAdmin(interaction)) {
 			return interaction.reply({
-				embeds: [errorEmbed('Permission denied', 'Admin only.')],
+				embeds: [errorEmbed('Admins only', 'You need **Manage Server** to use the Event Desk.')],
 				ephemeral: true,
 			});
 		}
-		try {
-			await launchActivity(interaction);
-		} catch (e) {
-			// If already responded via type 12, followUp may fail — try reply only if needed
-			if (interaction.replied || interaction.deferred) {
-				return interaction.followUp({
-					embeds: [errorEmbed('Could not open Activity', e.message)],
-					ephemeral: true,
-				}).catch(() => {});
-			}
-			return interaction.reply({
-				embeds: [errorEmbed('Could not open Activity', e.message)],
-				ephemeral: true,
-			});
-		}
+		const embed = new EmbedBuilder().setColor(0x8b5cf6).setTitle('🗓️ Kingshot Event Desk').setDescription(
+			['Manage **event reminders** and **scheduled event blogs** from one place.', '', '• Create one-time, daily, weekly, or monthly reminders', '• Add multiple offsets (e.g. 60m + 10m before)', '• Schedule blog posts with mentions', '', '> This panel is only visible to server admins.', ].join('\n')).setFooter({
+			text: 'Event Desk • Admin'
+		});
+		const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('event:open').setLabel('Open Event Desk').setEmoji('🗓️').setStyle(ButtonStyle.Secondary));
+		await interaction.reply({
+			embeds: [embed],
+			components: [row],
+			ephemeral: true
+		});
 	},
 };
-
-// No message-component Event Desk — UI is inside the Activity
-async function handleEventUI() {
+/* handled from index.js when customId starts with "event:" */
+module.exports.handleEventUI = async function handleEventUI(interaction) {
+	const uid = interaction.user.id;
+	const admin = (process.env.OWNER_USER_ID && uid === process.env.OWNER_USER_ID) || (process.env.ERRORADMINUSERID && uid === process.env.ERRORADMINUSERID) || interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) || interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild);
+	if (!admin) {
+		const payload = {
+			embeds: [errorEmbed('Admins only', 'You do not have permission to use the Event Desk.')],
+			ephemeral: true,
+		};
+		if (interaction.deferred || interaction.replied) {
+			await interaction.followUp(payload).catch(() => {});
+		} else {
+			await interaction.reply(payload).catch(() => {});
+		}
+		return true;
+	}
+	// Dispatch by suffix so the reminder flow is always acknowledged exactly once.
+	if (interaction.isButton()) {
+		switch (interaction.customId) {
+			case 'event:open':
+				// <-- replace this with your existing Event Desk UI (reminder list + create buttons)
+				await interaction.reply({
+					content: 'Event Desk opened. (Wire in your reminder list / create buttons here.)',
+					ephemeral: true,
+				});
+				return true;
+			case 'event:create':
+				// Example: show a modal
+				// await interaction.showModal(...)
+				return true;
+			default:
+				return false;
+		}
+	}
+	if (interaction.isStringSelectMenu() || interaction.isChannelSelectMenu()) {
+		// Defer FIRST so Discord never times out and closes the component.
+		if (!interaction.deferred && !interaction.replied) {
+			await interaction.deferUpdate().catch(() => {});
+		}
+		// ...handle your select menu...
+		return true;
+	}
+	if (interaction.isModalSubmit()) {
+		if (!interaction.deferred && !interaction.replied) {
+			await interaction.deferReply({
+				ephemeral: true
+			}).catch(() => {});
+		}
+		// ...handle your modal submit...
+		return true;
+	}
 	return false;
-}
-
-module.exports.handleEventUI = handleEventUI;
+};

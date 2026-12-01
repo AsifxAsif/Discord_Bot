@@ -28,32 +28,34 @@ const rest = new REST({
 		try {
 			current = await rest.get(Routes.applicationCommands(process.env.CLIENTID));
 		} catch (error) {
-			console.warn('[activity] Could not read existing commands before registration:', error.message);
+			console.warn('[activity] Could not read existing commands:', error.message);
 		}
-		const existingEntry = current.find((command) => command.type === 4);
-		const entryPoint = existingEntry ? {
+		const existingEntry = current.find((c) => c.type === 4);
+		// Entry point 1: Arcade
+		const arcadeEntry = {
 			name: 'kingshot-arcade',
-			description: 'Launch the Kingshot Arcade Activity',
+			description: 'Launch the Kingshot Arcade',
 			type: 4,
 			handler: 2,
-			integration_types: existingEntry.integration_types || [0, 1],
-			contexts: existingEntry.contexts || [0, 1, 2],
-		} : {
-			name: 'kingshot-arcade',
-			description: 'Launch the Kingshot Arcade Activity',
+			integration_types: existingEntry?.integration_types || [0, 1],
+			contexts: existingEntry?.contexts || [0, 1, 2],
+		};
+		// Entry point 2: Event Desk (same Activity, different launch name)
+		const eventEntry = {
+			name: 'kingshot-event-desk',
+			description: 'Launch the Kingshot Event Desk (admins)',
 			type: 4,
 			handler: 2,
-			integration_types: [0, 1],
+			integration_types: [0],
 			contexts: [0, 1, 2],
 		};
-		const body = [...commands, entryPoint];
-		console.log(`Registering ${commands.length} chat command(s) + Kingshot Arcade entry point...`);
-		console.log('Commands:', commands.map((c) => c.name).join(', '));
+		const body = [...commands, arcadeEntry, eventEntry];
+		console.log(`Registering ${commands.length} chat command(s) + 2 entry points…`);
 		const data = await rest.put(Routes.applicationCommands(process.env.CLIENTID), {
 			body
 		});
 		console.log(`Registered ${data.length} application command(s).`);
-		console.log('[OK] Open Discord App Launcher -> Kingshot Arcade to launch the graphical Activity.');
+		console.log('[OK] App Launcher now has Kingshot Arcade + Kingshot Event Desk.');
 	} catch (error) {
 		console.error('[X] Failed to register Discord commands:', error);
 		process.exitCode = 1;
