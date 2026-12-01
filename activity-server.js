@@ -33,7 +33,6 @@ async function getDiscordUser(token) {
 }
 async function isGuildAdmin(userId, guildId) {
 	if (!guildId) throw new Error('Missing guildId.');
-	// Owner / error-admin bypass (no guild lookup needed)
 	if (
 		(process.env.OWNER_USER_ID && process.env.OWNER_USER_ID === userId) || (process.env.ERRORADMINUSERID && process.env.ERRORADMINUSERID === userId)) {
 		return true;
@@ -46,9 +45,7 @@ async function isGuildAdmin(userId, guildId) {
 	if (!r.ok) throw new Error('Not in guild.');
 	const member = await r.json();
 	const perms = BigInt(member.permissions || '0');
-	const ADMIN = BigInt(8);
-	const MANAGE_GUILD = BigInt(32);
-	return (perms & ADMIN) !== BigInt(0) || (perms & MANAGE_GUILD) !== BigInt(0);
+	return (perms & BigInt(8)) !== BigInt(0) || (perms & BigInt(32)) !== BigInt(0);
 }
 async function exchangeCode(code) {
 	const id = process.env.CLIENTID;
@@ -92,7 +89,7 @@ function readBody(req, limit = 10000) {
 function json(res, status, obj) {
 	res.writeHead(status, {
 		'Content-Type': 'application/json',
-		'Cache-Control': 'no-store',
+		'Cache-Control': 'no-store'
 	});
 	res.end(JSON.stringify(obj));
 }
@@ -130,9 +127,21 @@ function serveStatic(req, res) {
 	});
 	fs.createReadStream(file).pipe(res);
 }
+async function requireAdmin(req, res) {
+	const raw = await readBody(req);
+	const p = JSON.parse(raw || '{}');
+	if (typeof p.accessToken !== 'string' || typeof p.guildId !== 'string') {
+		throw new Error('Missing params.');
+	}
+	const user = await getDiscordUser(p.accessToken);
+	if (!(await isGuildAdmin(user.id, p.guildId))) throw new Error('Admin only.');
+	return {
+		p,
+		user
+	};
+}
 
 function attachActivityServer(server) {
-	// WebSocket kept for future use (lobbies, presence). No built-in games anymore.
 	const wss = new WebSocketServer({
 		noServer: true,
 		maxPayload: MAX_MESSAGE_BYTES
@@ -143,7 +152,6 @@ function attachActivityServer(server) {
 			ws.isAlive = true;
 		});
 		ws.on('message', (raw) => {
-			// echo-free; presence only. Real game logic runs on the external game's own server.
 			try {
 				const m = JSON.parse(raw.toString());
 				if (m && m.type === 'ping') ws.send(JSON.stringify({
@@ -151,8 +159,7 @@ function attachActivityServer(server) {
 					t: Date.now()
 				}));
 			} catch {
-				/* ignore malformed */
-			}
+				/* ignore */ }
 		});
 	});
 	const heartbeat = setInterval(() => {
@@ -168,7 +175,6 @@ function attachActivityServer(server) {
 	heartbeat.unref();
 	server.on('request', async (req, res) => {
 		const url = new URL(req.url, 'http://localhost');
-		// --- Health ---
 		if (url.pathname === '/health') {
 			res.writeHead(200, {
 				'Content-Type': 'text/plain'
@@ -176,19 +182,15 @@ function attachActivityServer(server) {
 			res.end('OK');
 			return;
 		}
-		// --- Game catalog (public; no auth needed to render cards) ---
 		if (url.pathname === '/api/games' && req.method === 'GET') {
-			// Never leak server-only fields; catalog is safe to expose.
 			return json(res, 200, {
 				ok: true,
 				games: GAMES
 			});
 		}
-		// --- OAuth code exchange ---
 		if (url.pathname === '/api/activity/token' && req.method === 'POST') {
 			try {
-				const raw = await readBody(req);
-				const p = JSON.parse(raw || '{}');
+				const p = JSON.parse((await readBody(req)) || '{}');
 				if (typeof p.code !== 'string' || p.code.length > 4096) throw new Error('Invalid authorization code.');
 				const t = await exchangeCode(p.code);
 				return json(res, 200, {
@@ -200,11 +202,9 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		// --- Leaderboard (legacy stats store, kept) ---
 		if (url.pathname === '/api/leaderboard' && req.method === 'POST') {
 			try {
-				const raw = await readBody(req);
-				const p = JSON.parse(raw || '{}');
+				const p = JSON.parse((await readBody(req)) || '{}');
 				if (typeof p.accessToken !== 'string') throw new Error('Missing access token.');
 				await getDiscordUser(p.accessToken);
 				const stats = require('./lib/gamestats');
@@ -227,21 +227,18 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		// --- Verify admin (used by frontend to hide/show Event Desk) ---
+		// --- Verify admin (frontend uses this to show/hide the Event Desk) ---
 		if (url.pathname === '/api/event/verify' && req.method === 'POST') {
 			try {
-				const raw = await readBody(req);
-				const p = JSON.parse(raw || '{}');
-				if (typeof p.accessToken !== 'string' || typeof p.guildId !== 'string') {
-					throw new Error('Missing params.');
-				}
+				const p = JSON.parse((await readBody(req)) || '{}');
+				if (typeof p.accessToken !== 'string' || typeof p.guildId !== 'string') throw new Error('Missing params.');
 				const user = await getDiscordUser(p.accessToken);
 				const isAdmin = await isGuildAdmin(user.id, p.guildId);
 				return json(res, 200, {
 					ok: true,
 					isAdmin,
 					userId: user.id,
-					username: user.global_name || user.username,
+					username: user.global_name || user.username
 				});
 			} catch (e) {
 				return json(res, 403, {
@@ -250,20 +247,63 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		// --- Event list / delete / toggle (admin only) ---
+		// --- Channel list for the channel dropdown ---
+		if (url.pathname === '/api/guild/channels' && req.method === 'POST') {
+			try {
+				const {
+					p
+				} = await requireAdmin(req, res);
+				const r = await fetch(`https://discord.com/api/v10/guilds/${encodeURIComponent(p.guildId)}/channels`, {
+					headers: {
+						Authorization: `Bot ${process.env.DISCORDTOKEN}`
+					}
+				});
+				if (!r.ok) throw new Error('Could not fetch channels.');
+				const channels = await r.json();
+				const textChannels = channels.filter((c) => c.type === 0 || c.type === 5) // text + announcement
+					.map((c) => ({
+						id: c.id,
+						name: c.name,
+						parentId: c.parent_id || null,
+						position: c.position
+					})).sort((a, b) => a.position - b.position);
+				return json(res, 200, {
+					ok: true,
+					channels: textChannels
+				});
+			} catch (e) {
+				return json(res, 403, {
+					ok: false,
+					error: e.message
+				});
+			}
+		}
+		// --- Event preset catalog ---
+		if (url.pathname === '/api/event/presets' && req.method === 'POST') {
+			try {
+				await requireAdmin(req, res);
+				const reminders = require('./lib/reminders');
+				return json(res, 200, {
+					ok: true,
+					presets: reminders.PRESET_EVENTS
+				});
+			} catch (e) {
+				return json(res, 403, {
+					ok: false,
+					error: e.message
+				});
+			}
+		}
+		// --- List reminders for this guild ---
 		if (url.pathname === '/api/event/list' && req.method === 'POST') {
 			try {
-				const raw = await readBody(req);
-				const p = JSON.parse(raw || '{}');
-				if (typeof p.accessToken !== 'string' || typeof p.guildId !== 'string') {
-					throw new Error('Missing params.');
-				}
-				const user = await getDiscordUser(p.accessToken);
-				if (!(await isGuildAdmin(user.id, p.guildId))) throw new Error('Admin only.');
-				const blogs = require('./lib/blogs');
+				const {
+					p
+				} = await requireAdmin(req, res);
+				const reminders = require('./lib/reminders');
 				return json(res, 200, {
 					ok: true,
-					blogs: blogs.listBlogs(p.guildId)
+					reminders: reminders.listReminders(p.guildId)
 				});
 			} catch (e) {
 				return json(res, 403, {
@@ -272,74 +312,61 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		if (url.pathname === '/api/event/delete' && req.method === 'POST') {
-			try {
-				const raw = await readBody(req);
-				const p = JSON.parse(raw || '{}');
-				if (typeof p.accessToken !== 'string' || typeof p.guildId !== 'string' || typeof p.id !== 'string') {
-					throw new Error('Missing params.');
-				}
-				const user = await getDiscordUser(p.accessToken);
-				if (!(await isGuildAdmin(user.id, p.guildId))) throw new Error('Admin only.');
-				const blogs = require('./lib/blogs');
-				const ok = blogs.deleteBlog(p.id);
-				return json(res, 200, {
-					ok
-				});
-			} catch (e) {
-				return json(res, 403, {
-					ok: false,
-					error: e.message
-				});
-			}
-		}
-		if (url.pathname === '/api/event/toggle' && req.method === 'POST') {
-			try {
-				const raw = await readBody(req);
-				const p = JSON.parse(raw || '{}');
-				if (typeof p.accessToken !== 'string' || typeof p.guildId !== 'string' || typeof p.id !== 'string' || typeof p.enabled !== 'boolean') {
-					throw new Error('Missing params.');
-				}
-				const user = await getDiscordUser(p.accessToken);
-				if (!(await isGuildAdmin(user.id, p.guildId))) throw new Error('Admin only.');
-				const blogs = require('./lib/blogs');
-				const ok = blogs.setBlogEnabled(p.id, p.enabled);
-				return json(res, 200, {
-					ok
-				});
-			} catch (e) {
-				return json(res, 403, {
-					ok: false,
-					error: e.message
-				});
-			}
-		}
-		// --- Create event reminder (admin only) ---
+		// --- Create reminder ---
 		if (url.pathname === '/api/event/create' && req.method === 'POST') {
 			try {
-				const raw = await readBody(req);
-				const p = JSON.parse(raw || '{}');
-				if (typeof p.accessToken !== 'string' || typeof p.guildId !== 'string' || typeof p.name !== 'string' || typeof p.time !== 'string' || typeof p.offsets !== 'string' || typeof p.channelId !== 'string') {
-					throw new Error('Missing params.');
-				}
-				const user = await getDiscordUser(p.accessToken);
-				if (!(await isGuildAdmin(user.id, p.guildId))) throw new Error('Admin only.');
-				if (!/^\d{2}:\d{2}$/.test(p.time)) throw new Error('Time must be HH:MM UTC.');
-				const offsets = p.offsets.split(',').map((s) => parseInt(s.trim(), 10)).filter((n) => Number.isInteger(n) && n > 0);
-				if (!offsets.length) throw new Error('At least one valid offset is required.');
+				const {
+					p,
+					user
+				} = await requireAdmin(req, res);
 				const reminders = require('./lib/reminders');
-				// Adjust the call to match your lib/reminders API.
-				const created = reminders.createReminder ? reminders.createReminder({
+				const name = String(p.name || '').trim();
+				const channelId = String(p.channelId || '').trim();
+				const time = String(p.time || '').trim();
+				const type = String(p.type || 'daily');
+				const note = String(p.note || '').slice(0, 1000);
+				const emoji = String(p.emoji || '📅').slice(0, 8);
+				const offsets = (Array.isArray(p.offsets) ? p.offsets : String(p.offsets || '').split(',')).map((n) => parseInt(n, 10)).filter((n) => Number.isInteger(n) && n >= 0);
+				if (!name || !channelId || !/^\d{2}:\d{2}$/.test(time)) throw new Error('Invalid name, channel, or time.');
+				if (!['once', 'daily', 'every_x_days', 'weekly', 'monthly'].includes(type)) throw new Error('Invalid schedule type.');
+				if (!offsets.length) throw new Error('At least one offset is required.');
+				const [hour, minute] = time.split(':').map((n) => parseInt(n, 10));
+				const opts = {
 					guildId: p.guildId,
-					channelId: p.channelId,
-					name: p.name,
-					time: p.time,
+					name,
+					emoji,
+					note,
+					type,
+					hour,
+					minute,
+					channelId,
+					mention: p.mention || '@everyone',
 					offsets,
 					createdBy: user.id,
-				}) : null;
+				};
+				if (type === 'once') {
+					if (!p.date || !/^\d{4}-\d{2}-\d{2}$/.test(p.date)) throw new Error('Date required for one-time events.');
+					opts.date = p.date;
+				}
+				if (type === 'every_x_days') {
+					const n = parseInt(p.intervalDays, 10);
+					if (!Number.isInteger(n) || n < 1) throw new Error('Interval days must be >= 1.');
+					opts.intervalDays = n;
+				}
+				if (type === 'weekly') {
+					const wd = Array.isArray(p.weekdays) ? p.weekdays.map(Number) : [];
+					if (!wd.length || wd.some((d) => d < 0 || d > 6)) throw new Error('Weekdays must be 0-6.');
+					opts.weekdays = wd;
+				}
+				if (type === 'monthly') {
+					const md = parseInt(p.monthDay, 10);
+					if (!Number.isInteger(md) || md < 1 || md > 31) throw new Error('Month day must be 1-31.');
+					opts.monthDay = md;
+				}
+				const reminder = reminders.createReminder(opts);
 				return json(res, 200, {
 					ok: true,
-					reminder: created
+					reminder
 				});
 			} catch (e) {
 				return json(res, 400, {
@@ -348,7 +375,83 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		// --- Static / SPA fallback ---
+		// --- Update reminder ---
+		if (url.pathname === '/api/event/update' && req.method === 'POST') {
+			try {
+				const {
+					p
+				} = await requireAdmin(req, res);
+				if (typeof p.id !== 'string') throw new Error('Missing reminder id.');
+				const reminders = require('./lib/reminders');
+				const existing = reminders.getReminder(p.id);
+				if (!existing || existing.guildId !== p.guildId) throw new Error('Reminder not found.');
+				const patch = {};
+				for (const k of ['name', 'emoji', 'note', 'channelId', 'type', 'date', 'intervalDays', 'weekdays', 'monthDay', 'mention', 'enabled']) {
+					if (p[k] !== undefined) patch[k] = p[k];
+				}
+				if (p.time && /^\d{2}:\d{2}$/.test(p.time)) {
+					const [h, m] = p.time.split(':').map(Number);
+					patch.hour = h;
+					patch.minute = m;
+				}
+				if (p.offsets !== undefined) {
+					const arr = (Array.isArray(p.offsets) ? p.offsets : String(p.offsets).split(',')).map((n) => parseInt(n, 10)).filter((n) => Number.isInteger(n) && n >= 0);
+					if (arr.length) patch.offsets = arr;
+				}
+				const updated = reminders.updateReminder(p.id, patch);
+				return json(res, 200, {
+					ok: true,
+					reminder: updated
+				});
+			} catch (e) {
+				return json(res, 400, {
+					ok: false,
+					error: e.message
+				});
+			}
+		}
+		// --- Toggle reminder ---
+		if (url.pathname === '/api/event/toggle' && req.method === 'POST') {
+			try {
+				const {
+					p
+				} = await requireAdmin(req, res);
+				if (typeof p.id !== 'string' || typeof p.enabled !== 'boolean') throw new Error('Missing params.');
+				const reminders = require('./lib/reminders');
+				const existing = reminders.getReminder(p.id);
+				if (!existing || existing.guildId !== p.guildId) throw new Error('Reminder not found.');
+				const ok = reminders.setEnabled(p.id, p.enabled);
+				return json(res, 200, {
+					ok
+				});
+			} catch (e) {
+				return json(res, 403, {
+					ok: false,
+					error: e.message
+				});
+			}
+		}
+		// --- Delete reminder ---
+		if (url.pathname === '/api/event/delete' && req.method === 'POST') {
+			try {
+				const {
+					p
+				} = await requireAdmin(req, res);
+				if (typeof p.id !== 'string') throw new Error('Missing reminder id.');
+				const reminders = require('./lib/reminders');
+				const existing = reminders.getReminder(p.id);
+				if (!existing || existing.guildId !== p.guildId) throw new Error('Reminder not found.');
+				const ok = reminders.deleteReminder(p.id);
+				return json(res, 200, {
+					ok
+				});
+			} catch (e) {
+				return json(res, 403, {
+					ok: false,
+					error: e.message
+				});
+			}
+		}
 		if (req.method === 'GET') return serveStatic(req, res);
 		res.writeHead(404);
 		res.end('Not found');
