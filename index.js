@@ -62,10 +62,13 @@ for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.js'))) {
 	const cmd = require(path.join(dir, file));
 	if (cmd.data && cmd.data.name && cmd.execute) {
 		client.commands.set(cmd.data.name, cmd);
+		if (Array.isArray(cmd.aliases))
+			for (const a of cmd.aliases) client.commands.set(a, cmd);
 		console.log('Loaded /' + cmd.data.name);
 	}
 }
 /* ---------- Scheduler tick ---------- */
+const AUTODELETE = String(process.env.REMINDER_AUTODELETE || 'false').toLowerCase() === 'true';
 let tickBusy = false;
 async function runSchedulerTick() {
 	if (tickBusy) return;
@@ -88,7 +91,7 @@ async function runSchedulerTick() {
 					offset,
 					messageId: msg.id,
 					channelId: ch.id,
-					eventMs: eventTime.getTime(),
+					eventMs: eventTime.getTime()
 				});
 				for (const old of takeSuperseded(r.id, eventTime.getTime(), offset)) {
 					await deleteMessage(client, old.channelId, old.messageId);
@@ -98,8 +101,13 @@ async function runSchedulerTick() {
 				console.error(`[reminder] Failed ${r.id}:`, e.message);
 			}
 		}
-		for (const s of takeDueDeletions(Date.now())) {
-			await deleteMessage(client, s.channelId, s.messageId);
+		if (AUTODELETE) {
+			for (const s of takeDueDeletions(Date.now())) {
+				await deleteMessage(client, s.channelId, s.messageId);
+			}
+		} else {
+			// Still drain the queue so it doesn't grow, but never delete anything.
+			takeDueDeletions(Date.now());
 		}
 		for (const {
 				blog: b,
@@ -140,7 +148,7 @@ client.once(Events.ClientReady, (c) => {
 	}
 	setInterval(runSchedulerTick, 30 * 1000);
 	setTimeout(runSchedulerTick, 5000);
-	console.log('Scheduler started (reminders + blogs, UTC)');
+	console.log(`Scheduler started (reminders + blogs, UTC). Reminder auto-delete: ${AUTODELETE ? 'ON' : 'OFF'}`);
 });
 
 function formatPlayerList(list, title) {
@@ -148,21 +156,18 @@ function formatPlayerList(list, title) {
 	return list.slice(0, 40).map((p, i) => `${i + 1}. **${p.name || p.fid}** \`${p.fid}\``).join('\n').slice(0, 3900);
 }
 client.on(Events.InteractionCreate, async (interaction) => {
-	/* ===== Redeem detail buttons ===== */
 	if (interaction.isButton() && interaction.customId.startsWith('rdetail:')) {
 		try {
 			const parts = interaction.customId.split(':');
 			const kind = parts[parts.length - 1];
 			const code = parts.slice(1, -1).join(':');
 			const data = getLastResultLists(code);
-			if (!data) {
-				return interaction.reply({
-					embeds: [errorEmbed('No details', `No stored results for \`${code}\`.`)],
-					ephemeral: true,
-				});
-			}
-			let list = [];
-			let title = '';
+			if (!data) return interaction.reply({
+				embeds: [errorEmbed('No details', `No stored results for \`${code}\`.`)],
+				ephemeral: true
+			});
+			let list = [],
+				title = '';
 			if (kind === 'success') {
 				list = data.success || [];
 				title = 'Redeemed';
@@ -175,12 +180,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
 				for (const p of merged) map.set(String(p.fid), p);
 				list = Array.from(map.values());
 				title = "Couldn't finish / try later";
-			} else {
-				return interaction.reply({
-					embeds: [errorEmbed('Unknown', 'Unknown detail type.')],
-					ephemeral: true,
-				});
-			}
+			} else return interaction.reply({
+				embeds: [errorEmbed('Unknown', 'Unknown detail type.')],
+				ephemeral: true
+			});
 			const embed = new EmbedBuilder().setTitle(`${title} - ${code}`).setColor(kind === 'success' ? 0x57f287 : kind === 'already' ? 0x5865f2 : 0xed4245).setDescription(formatPlayerList(list, title)).setFooter({
 				text: `${list.length} player(s) | only you can see this`
 			}).setTimestamp();
@@ -196,40 +199,35 @@ client.on(Events.InteractionCreate, async (interaction) => {
 			}).catch(() => {});
 		}
 	}
-	/* ===== Registration remove buttons ===== */
 	if (interaction.isButton() && interaction.customId.startsWith('rmreg:')) {
 		try {
 			const reg = require('./lib/registrations');
 			const parts = interaction.customId.split(':');
 			if (parts[1] === 'player') {
-				const fid = parts[2];
-				const owner = parts[3];
-				if (interaction.user.id !== owner) {
-					return interaction.reply({
-						embeds: [errorEmbed('Not yours', 'Only the owner can remove this.')],
-						ephemeral: true,
-					});
-				}
+				const fid = parts[2],
+					owner = parts[3];
+				if (interaction.user.id !== owner) return interaction.reply({
+					embeds: [errorEmbed('Not yours', 'Only the owner can remove this.')],
+					ephemeral: true
+				});
 				const ok = reg.removePlayer(owner, fid);
 				return interaction.reply({
 					content: ok ? '[OK] Removed player `' + fid + '`' : 'Not found.',
-					ephemeral: true,
+					ephemeral: true
 				});
 			}
 			if (parts[1] === 'ally') {
-				const kid = parts[2];
-				const slug = parts[3];
-				const owner = parts[4];
-				if (interaction.user.id !== owner) {
-					return interaction.reply({
-						embeds: [errorEmbed('Not yours', 'Only the owner can remove this.')],
-						ephemeral: true,
-					});
-				}
+				const kid = parts[2],
+					slug = parts[3],
+					owner = parts[4];
+				if (interaction.user.id !== owner) return interaction.reply({
+					embeds: [errorEmbed('Not yours', 'Only the owner can remove this.')],
+					ephemeral: true
+				});
 				const ok = reg.removeAlliance(owner, kid, slug);
 				return interaction.reply({
 					content: ok ? `[OK] Removed alliance **${slug}** (K${kid})` : 'Not found.',
-					ephemeral: true,
+					ephemeral: true
 				});
 			}
 		} catch (e) {
@@ -241,9 +239,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 		}
 		return;
 	}
-	/* ===== EVENT DESK UI (prefix "event:") — checked BEFORE games ===== */
-	if (
-		(interaction.isButton() || interaction.isStringSelectMenu() || interaction.isChannelSelectMenu() || interaction.isModalSubmit()) && interaction.customId.startsWith('event:')) {
+	if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isChannelSelectMenu() || interaction.isModalSubmit()) && interaction.customId.startsWith('event:')) {
 		try {
 			if (await handleEventUI(interaction)) return;
 		} catch (e) {
@@ -257,9 +253,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 		}
 		return;
 	}
-	/* ===== GAMES UI (prefix "g:") ===== */
-	if (
-		(interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) && interaction.customId.startsWith('g:')) {
+	if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) && interaction.customId.startsWith('g:')) {
 		try {
 			if (await handleGamesUI(interaction)) return;
 		} catch (e) {
@@ -267,14 +261,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
 		}
 		return;
 	}
-	/* ===== Invites ===== */
 	if (interaction.isButton() && interaction.customId.startsWith('invite:')) {
 		if (await handleInvite(interaction)) return;
 	}
 	if (interaction.isModalSubmit() && interaction.customId.startsWith('invite_modal:')) {
 		if (await handleInvite(interaction)) return;
 	}
-	/* ===== Slash commands ===== */
 	if (!interaction.isChatInputCommand()) return;
 	const command = client.commands.get(interaction.commandName);
 	if (!command) return;
@@ -284,14 +276,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
 		console.error(err);
 		const msg = {
 			embeds: [errorEmbed('Command failed', 'Something went wrong. Please try again.')],
-			ephemeral: true,
+			ephemeral: true
 		};
 		if (interaction.replied || interaction.deferred) await interaction.followUp(msg).catch(() => {});
 		else await interaction.reply(msg).catch(() => {});
 	}
 });
-async function handleInvite(interaction) {
-	// unchanged: your existing invite logic. Return true if handled.
+async function handleInvite() {
 	return false;
 }
 if (!process.env.DISCORDTOKEN) {

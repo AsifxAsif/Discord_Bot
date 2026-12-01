@@ -9,11 +9,23 @@ const commands = [];
 const dir = path.join(__dirname, 'commands');
 for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.js'))) {
 	const command = require(path.join(dir, file));
-	if (command.data && command.data.name) {
-		commands.push(command.data.toJSON());
-		console.log(`Prepared /${command.data.name}`);
-	} else {
+	if (!command.data || !command.data.name) {
 		console.log(`Skipped ${file} (not a slash command)`);
+		continue;
+	}
+	const json = command.data.toJSON();
+	commands.push(json);
+	console.log(`Prepared /${json.name}`);
+	// Register every alias as a real Discord command too, otherwise Discord
+	// never shows it and typing it yields "The application did not respond".
+	if (Array.isArray(command.aliases)) {
+		for (const alias of command.aliases) {
+			commands.push({
+				...json,
+				name: alias
+			});
+			console.log(`Prepared /${alias} (alias of /${json.name})`);
+		}
 	}
 }
 const rest = new REST({
@@ -50,7 +62,7 @@ const rest = new REST({
 			contexts: [0, 1, 2],
 		};
 		const body = [...commands, arcadeEntry, eventEntry];
-		console.log(`Registering ${commands.length} chat command(s) + 2 entry points…`);
+		console.log(`Registering ${commands.length} chat command(s) + 2 entry points...`);
 		const data = await rest.put(Routes.applicationCommands(process.env.CLIENTID), {
 			body
 		});

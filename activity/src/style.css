@@ -293,6 +293,11 @@ html, body {
 	color: var(--text-muted);
 	border-color: var(--border-strong);
 }
+.countdown {
+	font-variant-numeric: tabular-nums;
+	color: var(--accent);
+	font-weight: 600;
+}
 .toast-host {
 	position: fixed;
 	right: 16px;

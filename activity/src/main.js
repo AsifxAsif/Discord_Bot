@@ -3,14 +3,14 @@ import {
 	DiscordSDK
 } from '@discord/embedded-app-sdk';
 const app = document.getElementById('app');
+const LAST_VIEW_KEY = 'ks_activity_last_view';
 const state = {
-	view: 'arcade', // 'arcade' | 'eventdesk'
+	view: 'arcade',
 	games: [],
 	isAdmin: false,
 	user: null,
 	loading: true,
 	error: null,
-	// Event Desk data
 	presets: [],
 	channels: [],
 	reminders: [],
@@ -19,7 +19,8 @@ const state = {
 };
 let sdk = null;
 let accessToken = null;
-/* ---------- Toast ---------- */
+let countdownTimer = null;
+/* ---------- Toast (replaces alert, which the sandbox blocks) ---------- */
 function toast(message, kind = 'info') {
 	let host = document.getElementById('toast-host');
 	if (!host) {
@@ -99,17 +100,14 @@ async function api(path, body) {
 async function checkAdmin() {
 	if (!accessToken || !sdk || !sdk.guildId) return false;
 	try {
-		const data = await api('/api/event/verify');
-		return !!data.isAdmin;
+		return !!(await api('/api/event/verify')).isAdmin;
 	} catch {
 		return false;
 	}
 }
 async function loadGames() {
 	try {
-		const res = await fetch('/api/games');
-		const data = await res.json();
-		state.games = data.games || [];
+		state.games = (await (await fetch('/api/games')).json()).games || [];
 	} catch {
 		state.error = 'Could not load the game catalog.';
 	}
@@ -145,6 +143,41 @@ function el(tag, attrs = {}, ...children) {
 		node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
 	}
 	return node;
+}
+/* ---------- Countdown ---------- */
+function fmtCountdown(ms) {
+	if (ms <= 0) return 'now';
+	const s = Math.floor(ms / 1000);
+	const d = Math.floor(s / 86400);
+	const h = Math.floor((s % 86400) / 3600);
+	const m = Math.floor((s % 3600) / 60);
+	const sec = s % 60;
+	if (d > 0) return `${d}d ${h}h`;
+	if (h > 0) return `${h}h ${m}m`;
+	if (m > 0) return `${m}m ${sec}s`;
+	return `${sec}s`;
+}
+
+function startCountdownTicker() {
+	stopCountdownTicker();
+	countdownTimer = setInterval(() => {
+		document.querySelectorAll('[data-countdown]').forEach((node) => {
+			const iso = node.getAttribute('data-countdown');
+			if (!iso) {
+				node.textContent = '—';
+				return;
+			}
+			const ms = new Date(iso).getTime() - Date.now();
+			node.textContent = ms <= 0 ? 'now' : fmtCountdown(ms);
+		});
+	}, 1000);
+}
+
+function stopCountdownTicker() {
+	if (countdownTimer) {
+		clearInterval(countdownTimer);
+		countdownTimer = null;
+	}
 }
 /* ---------- Arcade ---------- */
 function gameCard(game) {
@@ -333,7 +366,6 @@ function reminderForm() {
 		type: 'button',
 		onclick: cancelEdit
 	}, 'Cancel') : null));
-	// Defer renderExtra until after form is in the DOM isn't required; types are read on submit.
 	setTimeout(renderExtra, 0);
 	return form;
 }
@@ -358,7 +390,9 @@ async function submitReminder(refs) {
 	const t = payload.type;
 	if (t === 'once') payload.date = document.getElementById('ev-date')?.value.trim();
 	if (t === 'every_x_days') payload.intervalDays = parseInt(document.getElementById('ev-interval')?.value, 10);
-	if (t === 'weekly') payload.weekdays = (document.getElementById('ev-weekdays')?.value || '').split(',').map((n) => parseInt(n, 10)).filter((n) => Number.isInteger(n));
+	if (t === 'weekly') {
+		payload.weekdays = (document.getElementById('ev-weekdays')?.value || '').split(',').map((n) => parseInt(n, 10)).filter((n) => Number.isInteger(n));
+	}
 	if (t === 'monthly') payload.monthDay = parseInt(document.getElementById('ev-monthday')?.value, 10);
 	state.busy = true;
 	try {
@@ -384,7 +418,11 @@ async function submitReminder(refs) {
 
 function reminderRow(r) {
 	const channelName = state.channels.find((c) => c.id === r.channelId)?.name || r.channelId;
-	return el('tr', {}, el('td', {}, r.name), el('td', {}, '#' + channelName), el('td', {}, `${String(r.hour).padStart(2, '0')}:${String(r.minute).padStart(2, '0')} UTC`), el('td', {}, r.type), el('td', {}, (r.offsets || []).join(', ') + 'm'), el('td', {}, r.enabled ? el('span', {
+	const countdown = el('span', {
+		class: 'countdown',
+		'data-countdown': r.nextFireAt || '',
+	}, r.nextFireAt ? fmtCountdown(new Date(r.nextFireAt).getTime() - Date.now()) : '—');
+	return el('tr', {}, el('td', {}, r.name), el('td', {}, '#' + channelName), el('td', {}, `${String(r.hour).padStart(2, '0')}:${String(r.minute).padStart(2, '0')} UTC`), el('td', {}, r.type), el('td', {}, (r.offsets || []).join(', ') + 'm'), el('td', {}, countdown), el('td', {}, r.enabled ? el('span', {
 		class: 'badge badge-on'
 	}, 'On') : el('span', {
 		class: 'badge badge-off'
@@ -446,8 +484,8 @@ function renderEventDesk() {
 	main.appendChild(reminderForm());
 	const table = el('table', {
 		class: 'reminder-table'
-	}, el('thead', {}, el('tr', {}, el('th', {}, 'Event'), el('th', {}, 'Channel'), el('th', {}, 'Time'), el('th', {}, 'Type'), el('th', {}, 'Offsets'), el('th', {}, 'Status'), el('th', {}, 'Actions'))), el('tbody', {}, ...(state.reminders.length ? state.reminders.map(reminderRow) : [el('tr', {}, el('td', {
-		colspan: '7',
+	}, el('thead', {}, el('tr', {}, el('th', {}, 'Event'), el('th', {}, 'Channel'), el('th', {}, 'Time'), el('th', {}, 'Type'), el('th', {}, 'Offsets'), el('th', {}, 'Next reminder'), el('th', {}, 'Status'), el('th', {}, 'Actions'))), el('tbody', {}, ...(state.reminders.length ? state.reminders.map(reminderRow) : [el('tr', {}, el('td', {
+		colspan: '8',
 		class: 'muted'
 	}, 'No reminders yet.'))])));
 	main.appendChild(el('div', {
@@ -484,10 +522,15 @@ function render() {
 	}, el('span', {}, 'Kingshot Arcade'), el('span', {
 		class: 'dot'
 	}, '•'), el('span', {}, state.view === 'eventdesk' ? 'Reminders post to the selected channel' : 'External games open in your browser')));
+	if (state.view === 'eventdesk') startCountdownTicker();
+	else stopCountdownTicker();
 }
 async function openEventDesk() {
 	if (!state.isAdmin) return;
 	state.view = 'eventdesk';
+	try {
+		localStorage.setItem(LAST_VIEW_KEY, 'eventdesk');
+	} catch {}
 	render();
 	await loadEventDeskData();
 	render();
@@ -496,14 +539,28 @@ async function openEventDesk() {
 function backToArcade() {
 	state.view = 'arcade';
 	state.editingId = null;
+	try {
+		localStorage.setItem(LAST_VIEW_KEY, 'arcade');
+	} catch {}
 	render();
 }
 /* ---------- Boot ---------- */
 (async function boot() {
+	const params = new URLSearchParams(location.search);
+	const wanted = params.get('view') || (() => {
+		try {
+			return localStorage.getItem(LAST_VIEW_KEY);
+		} catch {
+			return null;
+		}
+	})();
+	state.view = wanted === 'eventdesk' ? 'eventdesk' : 'arcade';
 	render();
 	await initDiscord();
 	state.isAdmin = await checkAdmin();
+	if (state.view === 'eventdesk' && !state.isAdmin) state.view = 'arcade';
 	await loadGames();
+	if (state.view === 'eventdesk') await loadEventDeskData();
 	state.loading = false;
 	render();
 })();

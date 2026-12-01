@@ -127,9 +127,8 @@ function serveStatic(req, res) {
 	});
 	fs.createReadStream(file).pipe(res);
 }
-async function requireAdmin(req, res) {
-	const raw = await readBody(req);
-	const p = JSON.parse(raw || '{}');
+async function requireAdmin(req) {
+	const p = JSON.parse((await readBody(req)) || '{}');
 	if (typeof p.accessToken !== 'string' || typeof p.guildId !== 'string') {
 		throw new Error('Missing params.');
 	}
@@ -138,6 +137,29 @@ async function requireAdmin(req, res) {
 	return {
 		p,
 		user
+	};
+}
+/* Compute next occurrence + next fire time for a reminder (UTC). */
+function withCountdowns(r) {
+	const reminders = require('./lib/reminders');
+	let nextEventAt = null;
+	try {
+		const next = reminders.getNextOccurrence(r, new Date());
+		if (next) nextEventAt = next.toISOString();
+	} catch {
+		/* bad schedule -> null */
+	}
+	let nextFireAt = null;
+	if (nextEventAt) {
+		const eventMs = new Date(nextEventAt).getTime();
+		const now = Date.now();
+		const candidates = (r.offsets || []).map((o) => eventMs - o * 60 * 1000).filter((t) => t > now);
+		nextFireAt = candidates.length ? new Date(Math.min(...candidates)).toISOString() : nextEventAt;
+	}
+	return {
+		...r,
+		nextEventAt,
+		nextFireAt
 	};
 }
 
@@ -159,7 +181,8 @@ function attachActivityServer(server) {
 					t: Date.now()
 				}));
 			} catch {
-				/* ignore */ }
+				/* ignore */
+			}
 		});
 	});
 	const heartbeat = setInterval(() => {
@@ -227,18 +250,19 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		// --- Verify admin (frontend uses this to show/hide the Event Desk) ---
 		if (url.pathname === '/api/event/verify' && req.method === 'POST') {
 			try {
 				const p = JSON.parse((await readBody(req)) || '{}');
-				if (typeof p.accessToken !== 'string' || typeof p.guildId !== 'string') throw new Error('Missing params.');
+				if (typeof p.accessToken !== 'string' || typeof p.guildId !== 'string') {
+					throw new Error('Missing params.');
+				}
 				const user = await getDiscordUser(p.accessToken);
 				const isAdmin = await isGuildAdmin(user.id, p.guildId);
 				return json(res, 200, {
 					ok: true,
 					isAdmin,
 					userId: user.id,
-					username: user.global_name || user.username
+					username: user.global_name || user.username,
 				});
 			} catch (e) {
 				return json(res, 403, {
@@ -247,12 +271,11 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		// --- Channel list for the channel dropdown ---
 		if (url.pathname === '/api/guild/channels' && req.method === 'POST') {
 			try {
 				const {
 					p
-				} = await requireAdmin(req, res);
+				} = await requireAdmin(req);
 				const r = await fetch(`https://discord.com/api/v10/guilds/${encodeURIComponent(p.guildId)}/channels`, {
 					headers: {
 						Authorization: `Bot ${process.env.DISCORDTOKEN}`
@@ -260,16 +283,15 @@ function attachActivityServer(server) {
 				});
 				if (!r.ok) throw new Error('Could not fetch channels.');
 				const channels = await r.json();
-				const textChannels = channels.filter((c) => c.type === 0 || c.type === 5) // text + announcement
-					.map((c) => ({
-						id: c.id,
-						name: c.name,
-						parentId: c.parent_id || null,
-						position: c.position
-					})).sort((a, b) => a.position - b.position);
+				const text = channels.filter((c) => c.type === 0 || c.type === 5).map((c) => ({
+					id: c.id,
+					name: c.name,
+					parentId: c.parent_id || null,
+					position: c.position
+				})).sort((a, b) => a.position - b.position);
 				return json(res, 200, {
 					ok: true,
-					channels: textChannels
+					channels: text
 				});
 			} catch (e) {
 				return json(res, 403, {
@@ -278,14 +300,12 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		// --- Event preset catalog ---
 		if (url.pathname === '/api/event/presets' && req.method === 'POST') {
 			try {
-				await requireAdmin(req, res);
-				const reminders = require('./lib/reminders');
+				await requireAdmin(req);
 				return json(res, 200, {
 					ok: true,
-					presets: reminders.PRESET_EVENTS
+					presets: require('./lib/reminders').PRESET_EVENTS
 				});
 			} catch (e) {
 				return json(res, 403, {
@@ -294,16 +314,15 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		// --- List reminders for this guild ---
 		if (url.pathname === '/api/event/list' && req.method === 'POST') {
 			try {
 				const {
 					p
-				} = await requireAdmin(req, res);
-				const reminders = require('./lib/reminders');
+				} = await requireAdmin(req);
+				const list = require('./lib/reminders').listReminders(p.guildId).map(withCountdowns);
 				return json(res, 200, {
 					ok: true,
-					reminders: reminders.listReminders(p.guildId)
+					reminders: list
 				});
 			} catch (e) {
 				return json(res, 403, {
@@ -312,13 +331,12 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		// --- Create reminder ---
 		if (url.pathname === '/api/event/create' && req.method === 'POST') {
 			try {
 				const {
 					p,
 					user
-				} = await requireAdmin(req, res);
+				} = await requireAdmin(req);
 				const reminders = require('./lib/reminders');
 				const name = String(p.name || '').trim();
 				const channelId = String(p.channelId || '').trim();
@@ -366,7 +384,7 @@ function attachActivityServer(server) {
 				const reminder = reminders.createReminder(opts);
 				return json(res, 200, {
 					ok: true,
-					reminder
+					reminder: withCountdowns(reminder)
 				});
 			} catch (e) {
 				return json(res, 400, {
@@ -375,12 +393,11 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		// --- Update reminder ---
 		if (url.pathname === '/api/event/update' && req.method === 'POST') {
 			try {
 				const {
 					p
-				} = await requireAdmin(req, res);
+				} = await requireAdmin(req);
 				if (typeof p.id !== 'string') throw new Error('Missing reminder id.');
 				const reminders = require('./lib/reminders');
 				const existing = reminders.getReminder(p.id);
@@ -401,7 +418,7 @@ function attachActivityServer(server) {
 				const updated = reminders.updateReminder(p.id, patch);
 				return json(res, 200, {
 					ok: true,
-					reminder: updated
+					reminder: withCountdowns(updated)
 				});
 			} catch (e) {
 				return json(res, 400, {
@@ -410,12 +427,11 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		// --- Toggle reminder ---
 		if (url.pathname === '/api/event/toggle' && req.method === 'POST') {
 			try {
 				const {
 					p
-				} = await requireAdmin(req, res);
+				} = await requireAdmin(req);
 				if (typeof p.id !== 'string' || typeof p.enabled !== 'boolean') throw new Error('Missing params.');
 				const reminders = require('./lib/reminders');
 				const existing = reminders.getReminder(p.id);
@@ -431,12 +447,11 @@ function attachActivityServer(server) {
 				});
 			}
 		}
-		// --- Delete reminder ---
 		if (url.pathname === '/api/event/delete' && req.method === 'POST') {
 			try {
 				const {
 					p
-				} = await requireAdmin(req, res);
+				} = await requireAdmin(req);
 				if (typeof p.id !== 'string') throw new Error('Missing reminder id.');
 				const reminders = require('./lib/reminders');
 				const existing = reminders.getReminder(p.id);
