@@ -241,3 +241,62 @@ html, body {
 		grid-template-columns: 1fr;
 	}
 }
+.toast-host {
+	position: fixed;
+	right: 16px;
+	bottom: 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	z-index: 100;
+}
+.toast {
+	padding: 12px 16px;
+	border-radius: 10px;
+	background: var(--bg-elev-2);
+	border: 1px solid var(--border-strong);
+	color: var(--text);
+	font-size: 13px;
+	opacity: 0;
+	transform: translateY(8px);
+	transition: opacity 0.2s ease, transform 0.2s ease;
+	max-width: 320px;
+}
+.toast-show {
+	opacity: 1;
+	transform: translateY(0);
+}
+.toast-ok {
+	border-color: rgba(87, 242, 135, 0.5);
+}
+.toast-warn {
+	border-color: rgba(255, 196, 0, 0.5);
+}
+.toast-error {
+	border-color: rgba(255, 107, 107, 0.6);
+}
+.form-panel {
+	margin-top: 20px;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+.field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	font-size: 13px;
+	color: var(--text-muted);
+}
+.field input {
+	font: inherit;
+	padding: 10px 12px;
+	border-radius: 8px;
+	border: 1px solid var(--border-strong);
+	background: var(--bg-elev-2);
+	color: var(--text);
+}
+.field input:focus {
+	outline: none;
+	border-color: var(--accent);
+}
