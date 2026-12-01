@@ -88,7 +88,7 @@ async function runSchedulerTick() {
 					offset,
 					messageId: msg.id,
 					channelId: ch.id,
-					eventMs: eventTime.getTime()
+					eventMs: eventTime.getTime(),
 				});
 				for (const old of takeSuperseded(r.id, eventTime.getTime(), offset)) {
 					await deleteMessage(client, old.channelId, old.messageId);
@@ -241,17 +241,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 		}
 		return;
 	}
-	/* ===== GAMES UI (prefix "g:") ===== */
-	if (
-		(interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) && interaction.customId.startsWith('g:')) {
-		try {
-			if (await handleGamesUI(interaction)) return;
-		} catch (e) {
-			console.error('Games UI handler error:', e);
-		}
-		return;
-	}
-	/* ===== EVENT DESK UI (prefix "event:") — ADMIN ONLY, separate system ===== */
+	/* ===== EVENT DESK UI (prefix "event:") — checked BEFORE games ===== */
 	if (
 		(interaction.isButton() || interaction.isStringSelectMenu() || interaction.isChannelSelectMenu() || interaction.isModalSubmit()) && interaction.customId.startsWith('event:')) {
 		try {
@@ -264,6 +254,16 @@ client.on(Events.InteractionCreate, async (interaction) => {
 					ephemeral: true
 				}).catch(() => {});
 			}
+		}
+		return;
+	}
+	/* ===== GAMES UI (prefix "g:") ===== */
+	if (
+		(interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) && interaction.customId.startsWith('g:')) {
+		try {
+			if (await handleGamesUI(interaction)) return;
+		} catch (e) {
+			console.error('Games UI handler error:', e);
 		}
 		return;
 	}

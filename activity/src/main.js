@@ -8,14 +8,14 @@ const state = {
 	isAdmin: false,
 	user: null,
 	loading: true,
-	error: null,
+	error: null
 };
 let sdk = null;
 let accessToken = null;
 async function initDiscord() {
 	const clientId = import.meta.env.VITE_CLIENT_ID;
 	if (!clientId) {
-		state.error = 'VITE_CLIENT_ID is not set.';
+		state.error = 'VITE_CLIENT_ID not set.';
 		state.loading = false;
 		render();
 		return;
@@ -65,19 +65,16 @@ async function checkAdmin() {
 				guildId: sdk.guildId
 			}),
 		});
-		const data = await res.json();
-		return !!data.isAdmin;
+		return !!(await res.json()).isAdmin;
 	} catch {
 		return false;
 	}
 }
 async function loadGames() {
 	try {
-		const res = await fetch('/api/games');
-		const data = await res.json();
-		state.games = data.games || [];
-	} catch (e) {
-		state.error = 'Could not load the game catalog.';
+		state.games = (await (await fetch('/api/games')).json()).games || [];
+	} catch {
+		state.error = 'Could not load game catalog.';
 	}
 }
 
@@ -99,19 +96,19 @@ function gameCard(game) {
 	const action = async () => {
 		if (game.type === 'hosted') {
 			window.location.href = game.path;
-		} else {
-			// ✅ Correct approach: use SDK to open external link
-			if (!sdk) {
-				alert('Discord SDK not ready. Please relaunch the Activity.');
-				return;
-			}
-			try {
-				await sdk.commands.openExternalLink({
-					url: game.url
-				});
-			} catch (e) {
-				alert('Could not open link: ' + e.message);
-			}
+			return;
+		}
+		if (!sdk) {
+			alert('Discord SDK not ready. Relaunch the Activity.');
+			return;
+		}
+		try {
+			// 官方唯一支持的打开外部链接方式：会弹确认框，然后跳转系统浏览器
+			await sdk.commands.openExternalLink({
+				url: game.url
+			});
+		} catch (e) {
+			alert('Could not open: ' + e.message);
 		}
 	};
 	return el('button', {
@@ -128,16 +125,16 @@ function gameCard(game) {
 		class: 'card-desc'
 	}, game.description || ''), el('div', {
 		class: 'card-tags'
-	}, ...(game.tags || []).map((t) => el('span', {
+	}, ...(game.tags || []).map(t => el('span', {
 		class: 'tag'
 	}, t)))), el('div', {
 		class: 'card-play'
-	}, el('span', {}, game.type === 'hosted' ? 'Play here' : 'Play ↗')));
+	}, game.type === 'hosted' ? 'Play here' : 'Play ↗'));
 }
 
 function render() {
 	app.innerHTML = '';
-	const header = el('header', {
+	app.appendChild(el('header', {
 		class: 'header'
 	}, el('div', {
 		class: 'brand'
@@ -151,24 +148,20 @@ function render() {
 		class: 'btn btn-ghost',
 		onclick: openEventDesk,
 		type: 'button'
-	}, '🗓️ Event Desk') : null));
-	app.appendChild(header);
+	}, '🗓️ Event Desk') : null)));
 	const main = el('main', {
 		class: 'main'
 	});
-	if (state.loading) {
-		main.appendChild(el('div', {
-			class: 'empty'
-		}, 'Loading games…'));
-	} else if (state.error) {
-		main.appendChild(el('div', {
-			class: 'empty error'
-		}, state.error));
-	} else if (!state.games.length) {
-		main.appendChild(el('div', {
-			class: 'empty'
-		}, 'No games in the catalog yet.'));
-	} else {
+	if (state.loading) main.appendChild(el('div', {
+		class: 'empty'
+	}, 'Loading games…'));
+	else if (state.error) main.appendChild(el('div', {
+		class: 'empty error'
+	}, state.error));
+	else if (!state.games.length) main.appendChild(el('div', {
+		class: 'empty'
+	}, 'No games yet.'));
+	else {
 		main.appendChild(el('p', {
 			class: 'section-label'
 		}, 'All games'));
@@ -183,13 +176,13 @@ function render() {
 		class: 'footer'
 	}, el('span', {}, 'Kingshot Arcade'), el('span', {
 		class: 'dot'
-	}, '•'), el('span', {}, 'External games open in your browser')));
+	}, '•'), el('span', {}, 'External games open in browser')));
 }
 
 function openEventDesk() {
 	if (!state.isAdmin) return;
 	app.innerHTML = '';
-	const header = el('header', {
+	app.appendChild(el('header', {
 		class: 'header'
 	}, el('div', {
 		class: 'brand'
@@ -197,28 +190,26 @@ function openEventDesk() {
 		class: 'brand-mark'
 	}, '🗓️'), el('div', {}, el('h1', {}, 'Event Desk'), el('p', {
 		class: 'brand-sub'
-	}, 'Reminders & scheduled posts'))), el('div', {
+	}, 'Reminders & posts'))), el('div', {
 		class: 'header-actions'
 	}, el('button', {
 		class: 'btn btn-ghost',
 		onclick: backToArcade,
 		type: 'button'
-	}, '← Arcade')));
-	app.appendChild(header);
-	const main = el('main', {
+	}, '← Arcade'))));
+	app.appendChild(el('main', {
 		class: 'main'
-	});
-	main.appendChild(el('div', {
+	}, el('div', {
 		class: 'panel'
 	}, el('h2', {}, 'Event reminders'), el('p', {
 		class: 'muted'
-	}, 'Create, edit, and toggle reminders from the panel below.'), el('div', {
+	}, 'Create, edit, and toggle reminders.'), el('div', {
 		class: 'panel-actions'
 	}, el('button', {
 		class: 'btn btn-primary',
-		type: 'button'
-	}, '＋ New reminder'))));
-	app.appendChild(main);
+		type: 'button',
+		onclick: () => alert('Reminder creation UI goes here.')
+	}, '＋ New reminder')))));
 }
 
 function backToArcade() {
